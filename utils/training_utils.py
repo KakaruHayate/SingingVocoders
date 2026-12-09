@@ -311,6 +311,13 @@ def get_strategy(
     strategy={"name": "auto"},
     precision=None,
 ):
+    # Lightning >= 2.5 removed the private connector API used below.
+    # Single-device runs do not need it; let Lightning build the strategy.
+    if num_nodes == 1 and (
+        devices == 1 or devices == "1" or devices == [0] or devices == ["0"]
+    ):
+        return "auto"
+
     from lightning.fabric.utilities.device_parser import _determine_root_gpu_device
     from lightning.pytorch.accelerators import AcceleratorRegistry
     from lightning.pytorch.accelerators.cuda import CUDAAccelerator
