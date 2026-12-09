@@ -173,6 +173,46 @@ class soulx_nsf_HiFigan(nsf_HiFigan):
         else:
             self.mel_transition = None
 
+    def load_pre_train_model(self):
+        """Load the OpenVPI release checkpoint.
+
+        The release zip ships a ``model.ckpt`` shaped as
+        ``{"generator": {...}}`` (no ``state_dict`` wrapper, no discriminator).
+        Training checkpoints from this repo use ``{"state_dict": {...}}``.
+        Accept both, and add the ``generator.``/``discriminator.`` prefixes
+        expected by the task's ``state_dict``.
+        """
+        ckpt_path = self.config.get("finetune_ckpt_path")
+        if ckpt_path is None:
+            raise RuntimeError("finetune_ckpt_path is required")
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        if not isinstance(ckpt, dict):
+            raise RuntimeError(f"Unsupported checkpoint type: {type(ckpt)}")
+
+        if "state_dict" in ckpt:
+            state_dict = dict(ckpt["state_dict"])
+        elif "generator" in ckpt:
+            state_dict = {}
+            for module_name in ("generator", "discriminator"):
+                module_state = ckpt.get(module_name)
+                if module_state is None:
+                    continue
+                for key, value in module_state.items():
+                    full_key = (
+                        key if key.startswith(f"{module_name}.") else f"{module_name}.{key}"
+                    )
+                    state_dict[full_key] = value
+        else:
+            # Raw state dict (already prefixed or a generator-only export).
+            state_dict = dict(ckpt)
+
+        blacklist = self.config.get("finetune_ignored_params") or []
+        return {
+            key: value
+            for key, value in state_dict.items()
+            if not any(key.startswith(prefix) for prefix in blacklist)
+        }
+
     def _prepare_mel(
         self, mel: torch.Tensor, target_frames: int | None = None
     ) -> torch.Tensor:
