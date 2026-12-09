@@ -87,21 +87,16 @@ soulx_mel_clip: 1.0e-5
 # 44.1k -> 24k resampler must match the C++ runtime: sinc-Hann, width 6, rolloff 0.99
 soulx_lowpass_filter_width: 6
 soulx_rolloff: 0.99
-# 50 fps -> 86.13 fps: fixed linear interpolation of the stored mel.  The
-# adapter below is what makes it learned.
+# 50 fps -> 86.13 fps: fixed linear interpolation of the stored mel.
 soulx_time_upsample: linear
 
-# Learned adapter: 1x1 frequency mixing + conv at 50 fps + interpolation back.
-# It also absorbs the 0-12 kHz -> 40-16 kHz filterbank difference and the
-# 9 bins above 12 kHz.  Set soulx_adapter_enabled: false for the pure
-# linear-interpolation ablation.
-soulx_adapter_enabled: true
-soulx_adapter_hidden: 128
-soulx_adapter_kernel_size: 5
-soulx_adapter_num_blocks: 2
-soulx_adapter_internal_resample: true
-soulx_adapter_leaky_slope: 0.1
-soulx_adapter_lr: 0.0001
+# Tiny transition after interpolation: Conv2d(1, 1, 1) = global scale + bias.
+# Two parameters, starts as identity.  With kernel 1 it can be folded into the
+# mel de-normalization at inference (no extra runtime module needed).
+# Set soulx_transition_enabled: false for the pure-interpolation ablation.
+soulx_transition_enabled: true
+soulx_transition_kernel: 1
+soulx_transition_lr: 0.0001
 
 metrics_enabled: true   # validation SNR / MSE / PSNR (PR #17 metric part)
 
