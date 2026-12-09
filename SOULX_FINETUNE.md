@@ -32,14 +32,14 @@ PC-NSF-HiFiGAN，让声码器学会把 12–22 kHz 补出来；这是带宽扩�
        └─ SoulX mel: n_fft=1920, hop=480, win=1920, 128 mels, fmin=0, fmax=12000
             magnitude → ln(clamp(1e-5)) → (x + 4.92) / sqrt(8.14)
               └─ 反标准化: x * sqrt(8.14) - 4.92        （自然对数域，floor = -11.5129）
-                   └─ 时间插值 50 fps → 44.1 kHz 帧网格（86.1328125 fps, hop 512）
+                   └─ 最近邻插值 50 fps → 44.1 kHz 帧网格（86.1328125 fps, hop 512）
                         └─ PC-NSF-HiFiGAN (44.1 kHz)
 ```
 
 要点：
 
 - **时间轴**：50 → 86.1328 fps 是精确的 `441:256`；每个 SoulX 帧在 44.1 kHz 下是 882 个采样。
-  预处理阶段用固定线性插值；训练时只在其后接一个 `Conv2d(1,1,(1,5), bias=False)`
+  预处理阶段用固定最近邻插值；训练时只在其后接一个 `Conv2d(1,1,(1,5), bias=False)`
   时域过渡层（5 个权重，无 bias）。
 - **频率轴**：SoulX 的 128 bin 覆盖 0–12 kHz，声码器的 128 bin 覆盖 40–16 kHz。
   其中 119 个 bin 在 12 kHz 以下，9 个 bin（12.31–15.54 kHz）没有真实输入。
@@ -102,7 +102,7 @@ SoulX frontend 和 2 参数的过渡层是新增模块，`strict=False` 会随�
 
 ## 4. 过渡层（Conv2d(1,1,(1,5)), bias=False）
 
-纯线性插值之后接一个按参考 `UpsampleLayer` 风格写的时域卷积：
+纯最近邻插值之后接一个按参考 `UpsampleLayer` 风格写的时域卷积：
 
 ```python
 nn.Conv2d(1, 1, kernel_size=(1, 5), padding=(0, 2), bias=False)
@@ -112,7 +112,7 @@ nn.Conv2d(1, 1, kernel_size=(1, 5), padding=(0, 2), bias=False)
 - kernel 只在时间轴上（`1×5`），**不做频带混合**；
 - **不含 bias**，只有 **5 个权重**；
 - 初始化 center tap = 1、其余 = 0 → step 0 与纯插值完全一致，不会冲击预训练声码器；
-- 作用：对 50→86.13 fps 的插值结果做可学习的 5-tap 平滑（抑制线性插值的毛刺）；
+- 作用：对 50→86.13 fps 的最近邻插值结果做可学习的 5-tap 平滑（抑制阶梯感）；
 - 训练 lr：`soulx_transition_lr: 1e-4`（generator 1e-5）；
 - 消融：`soulx_transition_enabled: false`（纯插值，零参数）；
   `soulx_transition_kernel: 1` 退化为单个 scalar gain（无 bias）。
@@ -162,7 +162,7 @@ y = w * (m * sqrt(8.14) - 4.92)
 ```
 DiT 50 fps mel (SoulX 标准化)
   → 反标准化 x*a + c
-  → 固定线性插值到 T44 = round(44.1k 采样数 / 512)
+  → 固定最近邻插值到 T44 = round(44.1k 采样数 / 512)
   → Conv2d(1,1,(1,5))（若启用）
   → PC-NSF-HiFiGAN + F0(44.1k hop512)
 ```

@@ -87,8 +87,10 @@ soulx_mel_clip: 1.0e-5
 # 44.1k -> 24k resampler must match the C++ runtime: sinc-Hann, width 6, rolloff 0.99
 soulx_lowpass_filter_width: 6
 soulx_rolloff: 0.99
-# 50 fps -> 86.13 fps: fixed linear interpolation of the stored mel.
-soulx_time_upsample: linear
+# 50 fps -> 86.13 fps: fixed nearest-neighbor (replicate) interpolation of the
+# stored mel, matching the reference UpsampleLayer.  'linear' is available as
+# an alternative.
+soulx_time_upsample: nearest
 
 # Tiny transition after interpolation, following the UpsampleLayer style:
 # Conv2d(1, 1, (1, k), bias=False), i.e. a k-tap time-only FIR with no bias.

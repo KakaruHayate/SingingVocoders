@@ -12,9 +12,9 @@ discriminators, but changes *only* the conditioning mel:
 * pc_aug   : re-extracts the SoulX mel from the generated 44.1 kHz audio
              instead of the 44.1 kHz mel.
 * transition: a tiny ``Conv2d(1, 1, (1, k), bias=False)`` after the fixed
-             linear interpolation, following the UpsampleLayer style.  It is a
-             5-tap temporal FIR (no bias), starts as identity and has only
-             ``k`` parameters.
+             nearest-neighbor interpolation, following the UpsampleLayer style.
+             It is a 5-tap temporal FIR (no bias), starts as identity and has
+             only ``k`` parameters.
 * metric   : validation SNR/MSE/PSNR, ported from openvpi/SingingVocoders
              PR #17 (the watermark part of that PR is not included).
 
@@ -127,6 +127,12 @@ class soulx_nsf_HiFigan(nsf_HiFigan):
         super().__init__(config)
         self.soulx_frontend = SoulxMelFrontend(config)
         self.metrics_enabled = bool(config.get("metrics_enabled", True))
+        self.time_upsample = str(config.get("soulx_time_upsample", "nearest")).lower()
+        if self.time_upsample not in {"nearest", "linear"}:
+            raise ValueError(
+                f"Unsupported soulx_time_upsample={self.time_upsample!r}; "
+                "use 'nearest' (default) or 'linear'."
+            )
         # Strict f32 is a configuration choice (pl_trainer_precision='32-true').
         # TF32 is left at the PyTorch default; uncomment to force IEEE f32
         # matmuls/convs at a speed cost.
@@ -170,11 +176,10 @@ class soulx_nsf_HiFigan(nsf_HiFigan):
     def _prepare_mel(
         self, mel: torch.Tensor, target_frames: int | None = None
     ) -> torch.Tensor:
-        """Fixed linear interpolation + optional Conv2d(1,1,(1,k)) transition."""
+        """Fixed time resampling + optional Conv2d(1,1,(1,k)) transition."""
         if target_frames is not None and mel.shape[-1] != target_frames:
-            mel = F.interpolate(
-                mel, size=target_frames, mode="linear", align_corners=False
-            )
+            mode = "nearest" if self.time_upsample == "nearest" else "linear"
+            mel = F.interpolate(mel, size=target_frames, mode=mode)
         if self.mel_transition is not None:
             mel = self.mel_transition(mel.unsqueeze(1)).squeeze(1)
         return mel

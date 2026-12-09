@@ -230,8 +230,10 @@ class SoulxMelFrontend(nn.Module):
        standardized by ``(x + 4.92) / sqrt(8.14)``.
     3. Un-standardize to the natural-log mel expected by the 44.1 kHz
        PC-NSF-HiFiGAN: ``ln = std * sqrt(8.14) - 4.92``.
-    4. Linear time interpolation from 50 fps to the 44.1 kHz frame grid
-       (``n_samples // 512`` frames) so the vocoder sees 86.13 fps.
+    4. Nearest-neighbor (replicate) time interpolation from 50 fps to the
+       44.1 kHz frame grid (``n_samples // 512`` frames) so the vocoder sees
+       86.13 fps.  ``soulx_time_upsample: linear`` is available as an
+       alternative, but nearest matches the reference UpsampleLayer.
 
     Step 3 is a no-op for silence: SoulX's floor ``ln(1e-5) = -11.5129`` is
     exactly the floor used by the SingingVocoders collater
@@ -250,11 +252,11 @@ class SoulxMelFrontend(nn.Module):
         self.rolloff = float(cfg.get("soulx_rolloff", 0.99))
         self.mel_mean = float(cfg.get("soulx_mel_mean", SOULX_MEL_MEAN))
         self.mel_var = float(cfg.get("soulx_mel_var", SOULX_MEL_VAR))
-        self.time_upsample = str(cfg.get("soulx_time_upsample", "linear")).lower()
+        self.time_upsample = str(cfg.get("soulx_time_upsample", "nearest")).lower()
         if self.time_upsample not in {"linear", "nearest"}:
             raise ValueError(
                 f"Unsupported soulx_time_upsample={self.time_upsample!r}; "
-                "use 'linear' (recommended) or 'nearest'."
+                "use 'nearest' (default) or 'linear'."
             )
 
         self.encoder = SoulxMelEncoder(
@@ -381,7 +383,7 @@ class SoulxMelFrontend(nn.Module):
         )
 
     def _upsample_time(self, mel_btc: torch.Tensor, frames: int) -> torch.Tensor:
-        """Linearly interpolate ``[B, T, C]`` mel along time to ``frames``."""
+        """Resample ``[B, T, C]`` mel along time to ``frames`` (nearest default)."""
         if mel_btc.shape[1] == frames:
             return mel_btc
         x = mel_btc.transpose(1, 2)  # [B, C, T]
