@@ -272,26 +272,37 @@ class SoulxMelFrontend(nn.Module):
             clip_val=float(cfg.get("soulx_mel_clip", SOULX_CLIP_VAL)),
         )
 
-        # The torchaudio resampler is built lazily so this module can be
-        # imported/tested without torchaudio (the training environment has it).
+        # Build the resampler eagerly so its buffers are part of the module
+        # state_dict from the start.  Otherwise a checkpoint saved after the
+        # first pc_aug would contain `_resampler.kernel`, and resuming would
+        # fail with "unexpected key" until the lazy resampler is created.
         self._resampler: Optional[nn.Module] = None
+        try:
+            self._resampler = self._build_resampler()
+        except ImportError:
+            # Keep the module importable without torchaudio; the training
+            # environment has it.
+            self._resampler = None
         if device is not None:
             self.to(device)
 
     # ------------------------------------------------------------------
     # resampling
     # ------------------------------------------------------------------
+    def _build_resampler(self) -> nn.Module:
+        import torchaudio  # local import: keeps the module importable without it
+
+        return torchaudio.transforms.Resample(
+            orig_freq=self.source_sample_rate,
+            new_freq=self.soulx_sample_rate,
+            lowpass_filter_width=self.lowpass_filter_width,
+            rolloff=self.rolloff,
+            resampling_method="sinc_interp_hann",
+        )
+
     def _get_resampler(self) -> nn.Module:
         if self._resampler is None:
-            import torchaudio  # local import: keeps the module importable without it
-
-            self._resampler = torchaudio.transforms.Resample(
-                orig_freq=self.source_sample_rate,
-                new_freq=self.soulx_sample_rate,
-                lowpass_filter_width=self.lowpass_filter_width,
-                rolloff=self.rolloff,
-                resampling_method="sinc_interp_hann",
-            )
+            self._resampler = self._build_resampler()
         return self._resampler
 
     def resample_44k_to_24k(self, wav: torch.Tensor) -> torch.Tensor:

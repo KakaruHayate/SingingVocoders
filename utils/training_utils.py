@@ -233,16 +233,28 @@ class DsModelCheckpoint(ModelCheckpoint):
 
         super()._update_best_and_save(current, trainer, monitor_candidates)
 
+    @staticmethod
+    def _display_path(filepath: Path) -> Path:
+        """Path relative to cwd when possible, otherwise the absolute path.
+
+        ``work_dir`` is allowed to live outside the repository (e.g. on a
+        scratch disk), so ``relative_to`` can legitimately fail.
+        """
+        try:
+            return filepath.relative_to(Path('.').resolve())
+        except ValueError:
+            return filepath
+
     def _save_checkpoint(self, trainer: "pl.Trainer", filepath: str) -> None:
         filepath = (Path(self.dirpath) / Path(filepath).name).resolve()
         super()._save_checkpoint(trainer, str(filepath))
         if self._verbose:
-            relative_path = filepath.relative_to(Path('.').resolve())
+            relative_path = self._display_path(filepath)
             rank_zero_info(f'Checkpoint {relative_path} saved.')
 
     def _remove_checkpoint(self, trainer: "pl.Trainer", filepath: str):
         filepath = (Path(self.dirpath) / Path(filepath).name).resolve()
-        relative_path = filepath.relative_to(Path('.').resolve())
+        relative_path = self._display_path(filepath)
         search = re.search(r'steps_\d+', relative_path.stem)
         if search:
             step = int(search.group(0)[6:])
