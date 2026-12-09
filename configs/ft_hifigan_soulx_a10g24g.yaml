@@ -23,8 +23,8 @@
 base_config:
   - configs/base_hifi.yaml
 
-data_input_path: ['/home/waas/soulx-work/data_in']
-data_out_path: ['/home/waas/soulx-work/data_soulx_cache']
+data_input_path: ['/root/soulx-work/data_in']
+data_out_path: ['/root/soulx-work/data_soulx_cache']
 val_num: 10
 
 pe: 'parselmouth' # 'parselmouth' or 'harvest'
@@ -54,7 +54,7 @@ binarization_args:
   num_workers: 8
   shuffle: true
 
-DataIndexPath: /home/waas/soulx-work/data_soulx
+DataIndexPath: /root/soulx-work/data_soulx
 valid_set_name: valid
 train_set_name: train
 
@@ -181,7 +181,7 @@ seed: 114514
 # finetune
 ###########
 finetune_enabled: true
-finetune_ckpt_path: /home/waas/soulx-work/pretrained/pc_nsf_full/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.ckpt
+finetune_ckpt_path: /root/soulx-work/pretrained/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.ckpt
 finetune_ignored_params: []
 finetune_strict_shapes: true
 
