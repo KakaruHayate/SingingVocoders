@@ -11,9 +11,10 @@ discriminators, but changes *only* the conditioning mel:
              instead of the 44.1 kHz mel.
 * pc_aug   : re-extracts the SoulX mel from the generated 44.1 kHz audio
              instead of the 44.1 kHz mel.
-* transition: a tiny ``Conv2d(1, 1, 1)`` (global scale + bias) after the fixed
-             linear interpolation.  It has two parameters, starts as identity
-             and can be folded into the mel de-normalization at inference.
+* transition: a tiny ``Conv2d(1, 1, (1, k), bias=False)`` after the fixed
+             linear interpolation, following the UpsampleLayer style.  It is a
+             5-tap temporal FIR (no bias), starts as identity and has only
+             ``k`` parameters.
 * metric   : validation SNR/MSE/PSNR, ported from openvpi/SingingVocoders
              PR #17 (the watermark part of that PR is not included).
 
@@ -148,23 +149,28 @@ class soulx_nsf_HiFigan(nsf_HiFigan):
     def build_model(self):
         super().build_model()
         if self.config.get("soulx_transition_enabled", True):
-            kernel = int(self.config.get("soulx_transition_kernel", 1))
+            kernel = int(self.config.get("soulx_transition_kernel", 5))
             if kernel <= 0 or kernel % 2 == 0:
                 raise ValueError("soulx_transition_kernel must be a positive odd integer")
+            # Follow the reference UpsampleLayer: Conv2d(1, 1, (1, k)),
+            # time-only kernel, same padding, no bias.
             self.mel_transition = nn.Conv2d(
-                1, 1, kernel_size=kernel, padding=kernel // 2, bias=True
+                1,
+                1,
+                kernel_size=(1, kernel),
+                padding=(0, kernel // 2),
+                bias=False,
             )
             with torch.no_grad():
                 self.mel_transition.weight.zero_()
-                self.mel_transition.weight[0, 0, kernel // 2, kernel // 2] = 1.0
-                self.mel_transition.bias.zero_()
+                self.mel_transition.weight[0, 0, 0, kernel // 2] = 1.0
         else:
             self.mel_transition = None
 
     def _prepare_mel(
         self, mel: torch.Tensor, target_frames: int | None = None
     ) -> torch.Tensor:
-        """Fixed linear interpolation + optional 1x1 Conv2d(1,1) transition."""
+        """Fixed linear interpolation + optional Conv2d(1,1,(1,k)) transition."""
         if target_frames is not None and mel.shape[-1] != target_frames:
             mel = F.interpolate(
                 mel, size=target_frames, mode="linear", align_corners=False

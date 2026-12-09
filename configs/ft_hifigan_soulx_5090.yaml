@@ -90,12 +90,14 @@ soulx_rolloff: 0.99
 # 50 fps -> 86.13 fps: fixed linear interpolation of the stored mel.
 soulx_time_upsample: linear
 
-# Tiny transition after interpolation: Conv2d(1, 1, 1) = global scale + bias.
-# Two parameters, starts as identity.  With kernel 1 it can be folded into the
-# mel de-normalization at inference (no extra runtime module needed).
-# Set soulx_transition_enabled: false for the pure-interpolation ablation.
+# Tiny transition after interpolation, following the UpsampleLayer style:
+# Conv2d(1, 1, (1, k), bias=False), i.e. a k-tap time-only FIR with no bias.
+# It starts as identity (center tap = 1) and has only k parameters.
+# kernel 5 = 5-tap smoothing after the 50->86.13 fps interpolation.
+# kernel 1 degenerates to a scalar gain and can be folded into the mel
+# de-normalization; kernel > 1 needs the small conv at inference.
 soulx_transition_enabled: true
-soulx_transition_kernel: 1
+soulx_transition_kernel: 5
 soulx_transition_lr: 0.0001
 
 metrics_enabled: true   # validation SNR / MSE / PSNR (PR #17 metric part)

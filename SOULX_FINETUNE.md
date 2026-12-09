@@ -15,7 +15,7 @@ PC-NSF-HiFiGAN，让声码器学会把 12–22 kHz 补出来；这是带宽扩�
 |---|---|
 | `utils/soulx_mel.py` | 完整移植 SoulX-Singer 的 mel 提取（1920/480/128/0–12 kHz、幅度谱、`ln(clamp 1e-5))`、`(x+4.92)/sqrt(8.14)` 标准化），**独立于** `utils/wav2mel.py`；含 44.1k→24k 重采样、反标准化、时间上采样。 |
 | `process_soulx.py` | 预处理：44.1 kHz 音频 → 24 kHz → SoulX mel → 反标准化 → 上采样到 86.13 fps；F0 在 44.1 kHz hop 512 网格上提取。输出 `.npz` 键与 `process.py` 完全一致。 |
-| `training/soulx_nsf_HiFigan_task.py` | 微调 task：数据集支持、`key_aug`/`pc_aug` 的 SoulX mel 重提取、`Conv2d(1,1,1)` 过渡层、独立 LR、验证 SNR/MSE/PSNR（PR #17 的 metric 部分）。 |
+| `training/soulx_nsf_HiFigan_task.py` | 微调 task：数据集支持、`key_aug`/`pc_aug` 的 SoulX mel 重提取、`Conv2d(1,1,(1,5))` 过渡层、独立 LR、验证 SNR/MSE/PSNR（PR #17 的 metric 部分）。 |
 | `utils/audio_metrics.py` | 从 `resemble-ai/Perth`（MIT）移植的 `calculate_audio_metrics`（SNR/MSE/PSNR）。 |
 | `configs/ft_hifigan_soulx_5090.yaml` | RTX 5090 32 GB、f32 的微调 + 预处理配置。 |
 
@@ -39,11 +39,11 @@ PC-NSF-HiFiGAN，让声码器学会把 12–22 kHz 补出来；这是带宽扩�
 要点：
 
 - **时间轴**：50 → 86.1328 fps 是精确的 `441:256`；每个 SoulX 帧在 44.1 kHz 下是 882 个采样。
-  预处理阶段用固定线性插值；训练时只在其后接一个 `Conv2d(1,1,1)` 全局过渡层（2 个参数）。
+  预处理阶段用固定线性插值；训练时只在其后接一个 `Conv2d(1,1,(1,5), bias=False)`
+  时域过渡层（5 个权重，无 bias）。
 - **频率轴**：SoulX 的 128 bin 覆盖 0–12 kHz，声码器的 128 bin 覆盖 40–16 kHz。
   其中 119 个 bin 在 12 kHz 以下，9 个 bin（12.31–15.54 kHz）没有真实输入。
-  频率重映射交给预训练 `conv_pre` 和 `Conv2d(1,1,1)` 的全局 gain/bias 去适应；
-  **没有**单独的 adapter/频带混合层。
+  频率重映射完全交给预训练 `conv_pre` 去适应；**没有**单独的 adapter/频带混合层。
 - **floor**：SoulX 的 `ln(1e-5) = -11.5129` 正好等于 SingingVocoders collater 的
   `torch.clamp(..., min=np.log(1e-5))`，所以**不需要额外的 floor remap**。
 - **F0**：在 44.1 kHz 原始音频上按 hop 512 提取（86.13 fps），与声码器帧对齐；
@@ -100,16 +100,22 @@ SoulX frontend 和 2 参数的过渡层是新增模块，`strict=False` 会随�
 
 ---
 
-## 4. 过渡层（Conv2d(1,1,1)）
+## 4. 过渡层（Conv2d(1,1,(1,5)), bias=False）
 
-纯线性插值之后接一个 `nn.Conv2d(1, 1, kernel_size=1, bias=True)`：
+纯线性插值之后接一个按参考 `UpsampleLayer` 风格写的时域卷积：
+
+```python
+nn.Conv2d(1, 1, kernel_size=(1, 5), padding=(0, 2), bias=False)
+```
 
 - 把 `[B, 128, T]` 看成 `[B, 1, 128, T]`，输入/输出都是 **1 个通道**；
-- 等价于全局 `y = w * x + b`，只有 **2 个参数**；
-- 初始化 `w=1, b=0` → step 0 与纯插值完全一致，不会冲击预训练声码器；
-- `soulx_transition_kernel` 默认 1；改成 >1 会变成 (bin, time) 上的小卷积，不再是全局 affine；
+- kernel 只在时间轴上（`1×5`），**不做频带混合**；
+- **不含 bias**，只有 **5 个权重**；
+- 初始化 center tap = 1、其余 = 0 → step 0 与纯插值完全一致，不会冲击预训练声码器；
+- 作用：对 50→86.13 fps 的插值结果做可学习的 5-tap 平滑（抑制线性插值的毛刺）；
 - 训练 lr：`soulx_transition_lr: 1e-4`（generator 1e-5）；
-- 消融：`soulx_transition_enabled: false`（纯插值，零参数）。
+- 消融：`soulx_transition_enabled: false`（纯插值，零参数）；
+  `soulx_transition_kernel: 1` 退化为单个 scalar gain（无 bias）。
 
 ---
 
@@ -137,27 +143,30 @@ SoulX frontend 和 2 参数的过渡层是新增模块，`strict=False` 会随�
 
 ## 7. 部署提示（重要）
 
-- 过渡层只有 2 个参数（`w`, `b`）。当 `soulx_transition_kernel: 1` 时可以**折叠进 mel 反标准化**，
-  运行时不需要任何新模块：
+- 过渡层是 **5-tap、无 bias** 的时域 FIR（`Conv2d(1,1,(1,5), bias=False)`）。
+  推理时按原样跑这个小卷积即可；它只有 5 个权重，也可以折进插值/重采样滤波器。
+- 如果改用 `soulx_transition_kernel: 1`，它退化为单个 scalar gain（无 bias），
+  可以折叠进 mel 反标准化：
 
 ```
-y = w * (m * sqrt(8.14) - 4.92) + b
-  = (w * sqrt(8.14)) * m + (b - w * 4.92)
+y = w * (m * sqrt(8.14) - 4.92)
+  = (w * sqrt(8.14)) * m - w * 4.92
 ```
 
-  也就是把推理端的 `a = sqrt(8.14), c = -4.92` 换成
-  `a = w * sqrt(8.14), c = b - w * 4.92`。
-- 如果 `soulx_transition_kernel > 1`，它不再是全局 affine，需要当作一个小 conv2d 导出。
+  即把推理端的 `a = sqrt(8.14), c = -4.92` 换成
+  `a = w * sqrt(8.14), c = -w * 4.92`。
 - 想完全不改运行时：训练时 `soulx_transition_enabled: false`，得到纯插值版本，
   vocoder 直接吃 `process_soulx.py` 产出的 mel。
 - 推理链路必须与预处理一致：
 
 ```
 DiT 50 fps mel (SoulX 标准化)
-  → 反标准化（可折叠过渡层）x*a + c
+  → 反标准化 x*a + c
   → 固定线性插值到 T44 = round(44.1k 采样数 / 512)
+  → Conv2d(1,1,(1,5))（若启用）
   → PC-NSF-HiFiGAN + F0(44.1k hop512)
 ```
 
 - F0 不能沿用 50 fps 的 SoulX F0；必须按 44.1 kHz / hop 512 重新提取或重采样到 86.13 fps。
-- 现有 `pc_nsf_hifigan` C++ consumer 只跑 generator；kernel=1 的过渡层折叠后无需改它。
+- 现有 `pc_nsf_hifigan` C++ consumer 只跑 generator；kernel=5 的 5-tap conv 需要一起跑，
+  kernel=1 时折叠进反标准化后无需改它。
