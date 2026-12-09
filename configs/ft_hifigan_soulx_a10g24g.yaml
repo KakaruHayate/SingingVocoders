@@ -181,7 +181,7 @@ seed: 114514
 # finetune
 ###########
 finetune_enabled: true
-finetune_ckpt_path: /home/waas/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02/model.ckpt
+finetune_ckpt_path: /home/waas/soulx-work/pretrained/pc_nsf_full/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.ckpt
 finetune_ignored_params: []
 finetune_strict_shapes: true
 
